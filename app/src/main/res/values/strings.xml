@@ -5,4 +5,17 @@
     <string name="silero_loaded">Silero loaded</string>
     <string name="silero_failed">Silero failed to load\n\n%1$s</string>
     <string name="version_label">Version %1$s</string>
+
+    <string name="channel_listening">Listening</string>
+    <string name="notification_privacy">Audio stays on this phone</string>
+    <string name="state_off">Starting…</string>
+    <string name="state_waiting">Waiting for music</string>
+    <string name="state_listening">Listening</string>
+    <string name="state_ducked">Someone is talking: quieter</string>
+    <string name="state_paused">Conversation: paused</string>
+    <string name="state_suspended">On hold: the mic is in use</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_resume">Resume music</string>
+    <string name="action_false_trigger">False trigger</string>
+    <string name="action_missed">Missed it</string>
 </resources>

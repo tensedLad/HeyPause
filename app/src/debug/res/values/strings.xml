@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="test_intro">Test build. It listens and shows what it would do, but does not change your music yet. Audio is checked on this phone and never saved or sent.</string>
+    <string name="test_stopped">STOPPED</string>
+    <string name="test_starting">STARTING</string>
+    <string name="test_start">Start listening</string>
+    <string name="test_stop">Stop listening</string>
+    <string name="test_resume">Pretend I pressed play</string>
+    <string name="test_mode">Mode</string>
+    <string name="test_place">Place</string>
+    <string name="test_position">Phone position</string>
+    <string name="test_numbers">Detection numbers</string>
+    <string name="test_slider" translatable="false">%1$s: %2$d %3$s</string>
+    <string name="test_reset">Reset numbers for this mode</string>
+    <string name="test_share">Share CSV</string>
+    <string name="test_choose_log">Choose a test to share</string>
+    <string name="test_no_logs">No test logs yet. Start listening first.</string>
+    <string name="test_marked">Marked</string>
+    <string name="test_mic_denied">HeyPause needs the microphone to hear speech. Allow it in Settings &gt; Apps &gt; HeyPause &gt; Permissions.</string>
+
+    <string-array name="test_modes">
+        <item>Quiet</item>
+        <item>Normal</item>
+        <item>Gym / Public</item>
+    </string-array>
+    <string-array name="test_places">
+        <item>Quiet room</item>
+        <item>Room with fan or TV</item>
+        <item>Street or market</item>
+        <item>Bus or train</item>
+        <item>Gym with music</item>
+    </string-array>
+    <string-array name="test_positions">
+        <item>In hand</item>
+        <item>On table</item>
+        <item>In pocket</item>
+    </string-array>
+</resources>

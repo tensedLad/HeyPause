@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 
-/** Debug builds only. Saves a crash and shows it the next time the app opens. */
+/** Debug builds only. Shows a saved crash on the next launch and sets up the test log. */
 public class DebugApp extends Application implements Application.ActivityLifecycleCallbacks {
 
     private boolean checkedForCrash;
@@ -30,6 +30,7 @@ public class DebugApp extends Application implements Application.ActivityLifecyc
         });
 
         registerActivityLifecycleCallbacks(this);
+        ListenService.setListener(new TestLogger(this));
     }
 
     @Override

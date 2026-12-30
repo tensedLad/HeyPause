@@ -1,0 +1,111 @@
+package com.bnt.heypause;
+
+/**
+ * Every detection number in one place. They are guesses until Phase 4 testing.
+ * Plain Java. Treat an object as read-only once it is in use: change a copy.
+ */
+final class ModeConfig {
+
+    enum Mode { QUIET, NORMAL, GYM }
+
+    // Audio format. Fixed by the speech model.
+    static final int SAMPLE_RATE = 16_000;
+    static final int FRAME_SAMPLES = 512;
+    static final int FRAME_MS = 32;
+
+    // Recommended by the android-vad library.
+    static final int VAD_SPEECH_MS = 50;
+    static final int VAD_SILENCE_MS = 300;
+
+    final Mode mode;
+
+    /** Uses the strictest speech setting, for noisy places. */
+    final boolean strictVad;
+
+    /** How much louder than the background speech must be. */
+    int marginDb;
+
+    /** Length of the window that decides a trigger. */
+    int holdMs;
+
+    /** Share of the hold window that must be near speech. */
+    int holdPercent = 70;
+
+    /** DUCKED becomes PAUSED after this much near speech... */
+    int pauseSpeechMs = 1_500;
+
+    /** ...within this much time. */
+    int pauseWindowMs = 4_000;
+
+    /** Quiet time before DUCKED returns to LISTENING. */
+    int duckedQuietMs = 3_000;
+
+    /** Quiet time before PAUSED returns to LISTENING. */
+    int pausedQuietMs = 5_000;
+
+    /** After the user presses play, triggers are ignored for this long. */
+    int ignoreAfterPlayMs = 10_000;
+
+    /** How far back the background level looks. */
+    int backgroundSeconds = 15;
+
+    /** Which percentile of recent levels counts as background. */
+    int backgroundPercentile = 20;
+
+    /** Levels needed before the background can be trusted. */
+    int warmUpMs = 1_000;
+
+    private ModeConfig(Mode mode, boolean strictVad, int marginDb, int holdMs) {
+        this.mode = mode;
+        this.strictVad = strictVad;
+        this.marginDb = marginDb;
+        this.holdMs = holdMs;
+    }
+
+    static ModeConfig forMode(Mode mode) {
+        switch (mode) {
+            case QUIET:
+                return new ModeConfig(mode, false, 12, 300);
+            case GYM:
+                return new ModeConfig(mode, true, 5, 800);
+            case NORMAL:
+            default:
+                return new ModeConfig(mode, false, 8, 500);
+        }
+    }
+
+    ModeConfig copy() {
+        ModeConfig copy = new ModeConfig(mode, strictVad, marginDb, holdMs);
+        copy.holdPercent = holdPercent;
+        copy.pauseSpeechMs = pauseSpeechMs;
+        copy.pauseWindowMs = pauseWindowMs;
+        copy.duckedQuietMs = duckedQuietMs;
+        copy.pausedQuietMs = pausedQuietMs;
+        copy.ignoreAfterPlayMs = ignoreAfterPlayMs;
+        copy.backgroundSeconds = backgroundSeconds;
+        copy.backgroundPercentile = backgroundPercentile;
+        copy.warmUpMs = warmUpMs;
+        return copy;
+    }
+
+    /** Number of whole frames that cover the given time, at least one. */
+    static int frames(int ms) {
+        return Math.max(1, (ms + FRAME_MS - 1) / FRAME_MS);
+    }
+
+    /** One line for the test log. No commas, so it fits in one CSV column. */
+    String describe() {
+        return "margin_db=" + marginDb
+                + " hold_ms=" + holdMs
+                + " hold_percent=" + holdPercent
+                + " pause_speech_ms=" + pauseSpeechMs
+                + " pause_window_ms=" + pauseWindowMs
+                + " ducked_quiet_ms=" + duckedQuietMs
+                + " paused_quiet_ms=" + pausedQuietMs
+                + " ignore_after_play_ms=" + ignoreAfterPlayMs
+                + " background_s=" + backgroundSeconds
+                + " background_percentile=" + backgroundPercentile
+                + " warm_up_ms=" + warmUpMs
+                + " strict_vad=" + strictVad;
+    }
+}
