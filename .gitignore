@@ -1,0 +1,25 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+*.apk
+*.aab
+
+# Local machine and editor files
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Test logs are never committed
+*.csv
+
+# Signing keys and secrets are never committed.
+# The one exception is the shared key for test builds.
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+.env
+!app/debug.keystore

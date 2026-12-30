@@ -1,0 +1,121 @@
+name: Build test APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APK: app/build/outputs/apk/debug/app-debug.apk
+      BUILD_TOOLS: "36.0.0"
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build APK
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Check there is no INTERNET permission
+        run: |
+          permissions=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump permissions "$APK")
+          {
+            echo "## Permissions in the APK"
+            echo '```'
+            echo "$permissions"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$permissions"
+          if grep -q "android\.permission\.INTERNET" <<< "$permissions"; then
+            echo "::error::The APK contains the INTERNET permission"
+            exit 1
+          fi
+
+      # Never stops the build here, so the test APK is still published.
+      # The last step fails the build if this check failed.
+      - name: Check 16 KB page support
+        id: pages
+        run: |
+          result=pass
+
+          if zip_log=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK" 2>&1); then
+            zip_result=pass
+          else
+            zip_result=FAIL
+            result=FAIL
+          fi
+          echo "$zip_log"
+
+          unzip -q "$APK" 'lib/*' -d "$RUNNER_TEMP/apk"
+          rows=""
+          count=0
+          while IFS= read -r so; do
+            count=$((count + 1))
+            aligns=$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }' | sort -u)
+            status=pass
+            [ -n "$aligns" ] || status=FAIL
+            for align in $aligns; do
+              if (( align < 16384 || align % 16384 != 0 )); then status=FAIL; fi
+            done
+            if [ "$status" = FAIL ]; then result=FAIL; fi
+            rows+="| ${so#"$RUNNER_TEMP/apk/lib/"} | ${aligns//$'\n'/ } | $status |"$'\n'
+          done < <(find "$RUNNER_TEMP/apk/lib" -path '*64*' -name '*.so' | sort)
+          if [ "$count" -eq 0 ]; then
+            rows="| no 64-bit libraries found | - | FAIL |"$'\n'
+            result=FAIL
+          fi
+
+          {
+            echo "## 16 KB page support: $result"
+            echo
+            echo "zipalign: $zip_result"
+            echo
+            echo "| 64-bit library | LOAD alignment | Result |"
+            echo "|---|---|---|"
+            printf '%s' "$rows"
+          } | tee "$RUNNER_TEMP/pages.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/pages.md"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
+      - name: Publish test APK as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          tag="test-$GITHUB_RUN_NUMBER"
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then tag="$tag-$GITHUB_RUN_ATTEMPT"; fi
+          cp "$APK" "HeyPause-$tag.apk"
+          {
+            echo "Test build from branch \`$BRANCH\`, commit $GITHUB_SHA. For testing only."
+            echo
+            cat "$RUNNER_TEMP/pages.md"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" "HeyPause-$tag.apk" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Test build $GITHUB_RUN_NUMBER" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Fail if the 16 KB check failed
+        if: steps.pages.outputs.result != 'pass'
+        run: |
+          echo "::error::The 16 KB page check failed. See the build summary."
+          exit 1

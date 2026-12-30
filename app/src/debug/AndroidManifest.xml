@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:name=".DebugApp">
+
+        <!-- Own process and task, so it stays open if the main screen crashes again. -->
+        <activity
+            android:name=".CrashActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":crash"
+            android:taskAffinity="" />
+    </application>
+
+</manifest>
