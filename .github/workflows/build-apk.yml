@@ -1,8 +1,7 @@
 name: Build test APK
 
+# Runs only when started by hand from the Actions tab.
 on:
-  push:
-    branches: ["**"]
   workflow_dispatch:
 
 permissions:
