@@ -175,6 +175,8 @@ public class TestActivity extends AppCompatActivity {
         } else {
             stateText.setText(state.name());
         }
+        waitingText.setText(ListenService.isEarphonesConnected()
+                ? R.string.test_waiting : R.string.state_no_earphones);
         waitingText.setVisibility(running && state == DecisionEngine.State.WAITING
                 ? View.VISIBLE : View.GONE);
 
@@ -291,6 +293,11 @@ public class TestActivity extends AppCompatActivity {
                 useMode(modes[position]);
             }
         });
+
+        MicChooser.Choice[] choices = MicChooser.Choice.values();
+        Spinner micSpinner = findViewById(R.id.micSpinner);
+        micSpinner.setSelection(ListenService.micChoice().ordinal());
+        onSelected(micSpinner, position -> ListenService.setMicChoice(choices[position]));
 
         Spinner placeSpinner = findViewById(R.id.placeSpinner);
         onSelected(placeSpinner, position ->

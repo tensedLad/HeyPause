@@ -22,29 +22,35 @@ import java.util.List;
  */
 final class MicSource implements Closeable {
 
-    /** Best mic first. */
-    private static final int[] ALLOWED_TYPES = {
+    private static final int[] EARPHONE_TYPES = {
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BUILTIN_MIC,
     };
+    private static final int[] PHONE_TYPES = {AudioDeviceInfo.TYPE_BUILTIN_MIC};
 
     /** Room for about half a second, so a short delay loses no audio. */
     private static final int BUFFER_BYTES = ModeConfig.FRAME_SAMPLES * 2 * 16;
 
     private final AudioRecord record;
     private String name;
+    private boolean phoneMic;
     private volatile boolean silenced;
 
     private MicSource(AudioRecord record, AudioDeviceInfo device) {
         this.record = record;
-        this.name = nameOf(device);
+        use(device);
     }
 
-    /** Opens the best mic. The caller must already hold RECORD_AUDIO. */
+    /** True when wired or USB-C earphones with a mic are connected. */
+    static boolean hasEarphoneMic(AudioManager audioManager) {
+        return find(audioManager, EARPHONE_TYPES) != null;
+    }
+
+    /** Opens the wanted mic. The caller must already hold RECORD_AUDIO. */
     @SuppressLint("MissingPermission")
-    static MicSource open(Context context) throws IOException {
-        AudioDeviceInfo device = chooseMic(context.getSystemService(AudioManager.class));
+    static MicSource open(Context context, MicChooser.Mic mic) throws IOException {
+        AudioDeviceInfo device = find(context.getSystemService(AudioManager.class),
+                mic == MicChooser.Mic.EARPHONE ? EARPHONE_TYPES : PHONE_TYPES);
         if (device == null) {
             throw new IOException("No phone or wired earphone mic was found");
         }
@@ -106,7 +112,17 @@ final class MicSource implements Closeable {
         if (isBluetooth(device.getType())) {
             throw new IOException("Stopped, because Android switched to a Bluetooth mic");
         }
+        use(device);
+    }
+
+    /** True when Android really uses the phone's own mic. */
+    boolean isPhoneMic() {
+        return phoneMic;
+    }
+
+    private void use(AudioDeviceInfo device) {
         name = nameOf(device);
+        phoneMic = device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC;
     }
 
     /** True when Android gives this app silence because another app has the mic. */
@@ -139,9 +155,9 @@ final class MicSource implements Closeable {
                 });
     }
 
-    private static AudioDeviceInfo chooseMic(AudioManager audioManager) {
+    private static AudioDeviceInfo find(AudioManager audioManager, int[] types) {
         AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS);
-        for (int type : ALLOWED_TYPES) {
+        for (int type : types) {
             for (AudioDeviceInfo device : devices) {
                 if (device.getType() == type) {
                     return device;

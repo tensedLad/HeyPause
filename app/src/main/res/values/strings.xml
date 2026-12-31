@@ -10,6 +10,7 @@
     <string name="notification_privacy">Audio stays on this phone</string>
     <string name="state_off">Starting…</string>
     <string name="state_waiting">Waiting for music</string>
+    <string name="state_no_earphones">Connect earphones to use HeyPause</string>
     <string name="state_listening">Listening</string>
     <string name="state_ducked">Someone is talking: quieter</string>
     <string name="state_paused">Conversation: paused</string>

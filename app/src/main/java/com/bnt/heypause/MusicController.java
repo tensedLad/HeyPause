@@ -6,13 +6,10 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
-
-import java.util.List;
 
 /**
  * Makes the music quieter, pauses it and brings it back, always gradually.
@@ -45,21 +42,8 @@ final class MusicController {
     /** Android moves the sound to new earphones a moment after they connect. */
     private static final long ROUTE_DELAY_MS = 1_000;
 
+    private static final long PAUSE_KEY_MS = 500;
     private static final long RECOVER_FADE_MS = 3_000;
-
-    private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build();
-
-    /** Used to guess the output on older Android versions. Most likely first. */
-    private static final int[] OUTPUTS = {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-    };
 
     private static MusicController instance;
 
@@ -160,11 +144,35 @@ final class MusicController {
 
     /** Like the play button on earphones. Only for when the user asks for it. */
     void pressPlay() {
+        pressKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+    }
+
+    /**
+     * Earphones were unplugged. If HeyPause paused the music, it must stay off, or it
+     * would start again on the speaker for everyone to hear.
+     */
+    void onEarphonesLost() {
+        steps.removeCallbacksAndMessages(null);
+        restoreNow();
+        refused = false;
+        if (holding) {
+            holding = false;
+            pressKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+            // The music app must see the pause first.
+            handler.postDelayed(() -> {
+                if (!holding) {
+                    audioManager.abandonAudioFocusRequest(pause);
+                }
+            }, PAUSE_KEY_MS);
+        }
+    }
+
+    private void pressKey(int keyCode) {
         long now = SystemClock.uptimeMillis();
-        audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
-                KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0));
-        audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
-                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0));
+        audioManager.dispatchMediaKeyEvent(
+                new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        audioManager.dispatchMediaKeyEvent(
+                new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
     }
 
     // ---- Steps ----
@@ -350,27 +358,12 @@ final class MusicController {
     }
 
     private int currentOutput() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            List<AudioDeviceInfo> devices = audioManager.getAudioDevicesForAttributes(MEDIA);
-            if (!devices.isEmpty()) {
-                return devices.get(0).getType();
-            }
-        }
-        AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
-        for (int type : OUTPUTS) {
-            for (AudioDeviceInfo device : devices) {
-                if (device.getType() == type) {
-                    return type;
-                }
-            }
-        }
-        return AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+        return AudioOutput.current(audioManager);
     }
 
     /** Bluetooth earphones may round the volume to their own steps. */
     private static int tolerance(int output) {
-        return output == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                || output == AudioDeviceInfo.TYPE_BLE_HEADSET ? 1 : 0;
+        return AudioOutput.isBluetooth(output) ? 1 : 0;
     }
 
     private void onFocusChange(int change) {

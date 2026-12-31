@@ -33,6 +33,11 @@ public class ModeConfigTest {
         original.quieterPercent = 14;
         original.fadeDownMs = 15;
         original.fadeUpMs = 16;
+        original.duckedMarginDb = 21;
+        original.micLeakDb = 17;
+        original.micBetterDb = 18;
+        original.micTryMs = 19;
+        original.micRetryMs = 20;
 
         ModeConfig copy = original.copy();
         assertEquals(original.describe(), copy.describe());

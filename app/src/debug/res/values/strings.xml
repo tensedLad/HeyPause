@@ -7,6 +7,7 @@
     <string name="test_stop">Stop listening</string>
     <string name="test_waiting">The mic is closed. Play some music to start listening.</string>
     <string name="test_mode">Mode</string>
+    <string name="test_mic">Mic (stop and start to change)</string>
     <string name="test_place">Place</string>
     <string name="test_position">Phone position</string>
     <string name="test_numbers">Detection numbers</string>
@@ -22,6 +23,11 @@
         <item>Quiet</item>
         <item>Normal</item>
         <item>Gym / Public</item>
+    </string-array>
+    <string-array name="test_mics">
+        <item>Automatic</item>
+        <item>Earphone mic</item>
+        <item>Phone mic</item>
     </string-array>
     <string-array name="test_places">
         <item>Quiet room</item>

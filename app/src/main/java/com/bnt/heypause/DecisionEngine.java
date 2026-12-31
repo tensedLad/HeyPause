@@ -83,6 +83,14 @@ final class DecisionEngine {
         }
     }
 
+    /** The music can no longer be heard privately, so nothing may bring it back. */
+    void onEarphonesLost() {
+        musicPlaying = false;
+        if (state != State.OFF) {
+            state = State.WAITING;
+        }
+    }
+
     /** The user wants the music back, so triggers are ignored for a while. */
     void onUserPlay() {
         if (state == State.DUCKED || state == State.PAUSED || state == State.LISTENING) {
@@ -110,7 +118,7 @@ final class DecisionEngine {
             return state;
         }
 
-        nearSpeech = backgroundReady && vadSpeech && levelDb >= backgroundDb + config.marginDb;
+        nearSpeech = backgroundReady && vadSpeech && levelDb >= backgroundDb + marginDb();
 
         if (ignoreFrames > 0) {
             ignoreFrames--;
@@ -149,6 +157,12 @@ final class DecisionEngine {
                 break;
         }
         return state;
+    }
+
+    /** The song is already quieter in DUCKED, but the background still remembers it louder. */
+    private int marginDb() {
+        return state == State.DUCKED ? Math.min(config.marginDb, config.duckedMarginDb)
+                : config.marginDb;
     }
 
     State state() {

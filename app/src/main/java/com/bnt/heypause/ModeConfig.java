@@ -29,7 +29,20 @@ final class ModeConfig {
     int holdMs;
 
     /** Share of the hold window that must be near speech. */
-    int holdPercent = 70;
+    int holdPercent;
+
+    /** Used instead of marginDb in DUCKED, when it is lower. */
+    int duckedMarginDb = 4;
+
+    /** An earphone mic with a background above this probably hears the song. */
+    int micLeakDb = -50;
+
+    /** The phone mic is kept when its background is at least this much quieter. */
+    int micBetterDb = 6;
+
+    /** How long each mic is measured, and the wait before trying again. */
+    int micTryMs = 3_000;
+    int micRetryMs = 60_000;
 
     /** DUCKED becomes PAUSED after this much near speech... */
     int pauseSpeechMs = 1_500;
@@ -73,28 +86,34 @@ final class ModeConfig {
     /** Levels needed before the background can be trusted. */
     int warmUpMs = 1_000;
 
-    private ModeConfig(Mode mode, boolean strictVad, int marginDb, int holdMs) {
+    private ModeConfig(Mode mode, boolean strictVad, int marginDb, int holdMs, int holdPercent) {
         this.mode = mode;
         this.strictVad = strictVad;
         this.marginDb = marginDb;
         this.holdMs = holdMs;
+        this.holdPercent = holdPercent;
     }
 
     static ModeConfig forMode(Mode mode) {
         switch (mode) {
             case QUIET:
-                return new ModeConfig(mode, false, 12, 300);
+                return new ModeConfig(mode, false, 12, 300, 70);
             case GYM:
-                return new ModeConfig(mode, true, 5, 800);
+                return new ModeConfig(mode, true, 5, 800, 70);
             case NORMAL:
             default:
-                return new ModeConfig(mode, false, 8, 500);
+                // 70% missed short words over music: 3 triggers instead of 8 in a real log.
+                return new ModeConfig(mode, false, 8, 500, 50);
         }
     }
 
     ModeConfig copy() {
-        ModeConfig copy = new ModeConfig(mode, strictVad, marginDb, holdMs);
-        copy.holdPercent = holdPercent;
+        ModeConfig copy = new ModeConfig(mode, strictVad, marginDb, holdMs, holdPercent);
+        copy.duckedMarginDb = duckedMarginDb;
+        copy.micLeakDb = micLeakDb;
+        copy.micBetterDb = micBetterDb;
+        copy.micTryMs = micTryMs;
+        copy.micRetryMs = micRetryMs;
         copy.pauseSpeechMs = pauseSpeechMs;
         copy.pauseWindowMs = pauseWindowMs;
         copy.duckedQuietMs = duckedQuietMs;
@@ -121,6 +140,11 @@ final class ModeConfig {
         return "margin_db=" + marginDb
                 + " hold_ms=" + holdMs
                 + " hold_percent=" + holdPercent
+                + " ducked_margin_db=" + duckedMarginDb
+                + " mic_leak_db=" + micLeakDb
+                + " mic_better_db=" + micBetterDb
+                + " mic_try_ms=" + micTryMs
+                + " mic_retry_ms=" + micRetryMs
                 + " pause_speech_ms=" + pauseSpeechMs
                 + " pause_window_ms=" + pauseWindowMs
                 + " ducked_quiet_ms=" + duckedQuietMs

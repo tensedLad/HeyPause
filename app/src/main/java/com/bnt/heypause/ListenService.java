@@ -8,6 +8,8 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.IBinder;
@@ -47,6 +49,10 @@ public class ListenService extends Service {
     private static final int CHECK_EVERY_FRAMES = 32;
     /** Music is checked about four times a second. */
     private static final int CHECK_MUSIC_EVERY_FRAMES = 8;
+    /** Checks in a row without earphones before believing it. Switching takes a moment. */
+    private static final int LOST_AFTER_CHECKS = 3;
+    private static final int MIC_ATTEMPTS = 5;
+    private static final long MIC_RETRY_MS = 400;
     private static final long WAIT_FOR_MUSIC_MS = 1_000;
     private static final long RESUME_WAIT_MS = 1_500;
     private static final long STOP_TIMEOUT_MS = 1_000;
@@ -96,6 +102,8 @@ public class ListenService extends Service {
 
     private static volatile Listener listener;
     private static volatile ModeConfig config = ModeConfig.forMode(ModeConfig.Mode.NORMAL);
+    private static volatile MicChooser.Choice micChoice = MicChooser.Choice.AUTO;
+    private static volatile boolean earphonesConnected;
     private static volatile Frame latest;
     private static volatile DecisionEngine.State state = DecisionEngine.State.OFF;
     private static volatile boolean running;
@@ -111,10 +119,29 @@ public class ListenService extends Service {
     /** The thread that owns the mic, or null when stopped. */
     private volatile Thread worker;
 
+    /** Set when earphones are plugged in or out, so that the mic is chosen again. */
+    private volatile boolean devicesChanged;
+    private AudioManager audioManager;
+
+    private final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
+            devicesChanged = true;
+            onPlaybackChanged();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
+            devicesChanged = true;
+        }
+    };
+
     // Used only by the mic thread.
     private ModeConfig activeConfig;
     private long startedAt;
     private long longestGapMs;
+    private int micFailures;
+    private final MicChooser micChooser = new MicChooser();
 
     // ---- Used by the screens ----
 
@@ -167,6 +194,20 @@ public class ListenService extends Service {
         config = newConfig;
     }
 
+    static MicChooser.Choice micChoice() {
+        return micChoice;
+    }
+
+    /** Takes effect the next time the mic opens. */
+    static void setMicChoice(MicChooser.Choice newChoice) {
+        micChoice = newChoice;
+    }
+
+    /** False means that music would come out of the phone's speaker. */
+    static boolean isEarphonesConnected() {
+        return earphonesConnected;
+    }
+
     static void setListener(Listener newListener) {
         listener = newListener;
     }
@@ -176,6 +217,7 @@ public class ListenService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        audioManager = getSystemService(AudioManager.class);
         music = MusicController.get(this);
         music.setOnTakenOver(this::onTakenOver);
         watcher = new MusicWatcher(this, mainHandler, this::onPlaybackChanged);
@@ -227,7 +269,9 @@ public class ListenService extends Service {
         problem = "";
         latest = null;
         running = true;
+        earphonesConnected = earphonesInUse();
         watcher.start();
+        audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler);
         Thread thread = new Thread(this::listen, "mic");
         worker = thread;
         thread.start();
@@ -241,6 +285,7 @@ public class ListenService extends Service {
         }
         worker = null;
         watcher.stop();
+        audioManager.unregisterAudioDeviceCallback(deviceCallback);
         mainHandler.removeCallbacks(pressPlayIfStillQuiet);
         synchronized (engineLock) {
             engineLock.notifyAll();
@@ -281,7 +326,7 @@ public class ListenService extends Service {
     }
 
     private void pressPlayIfStillQuiet() {
-        if (worker != null && !watcher.isPlaying()) {
+        if (worker != null && !watcher.isPlaying() && earphonesInUse()) {
             music.pressPlay();
         }
     }
@@ -301,9 +346,24 @@ public class ListenService extends Service {
     private void onPlaybackChanged() {
         synchronized (engineLock) {
             if (worker != null && engine.state() == DecisionEngine.State.WAITING) {
-                engine.setMusicPlaying(watcher.isPlaying());
-                afterEngineChange();
+                updateWhileWaiting();
             }
+        }
+    }
+
+    private boolean earphonesInUse() {
+        return AudioOutput.isEarphones(AudioOutput.current(audioManager));
+    }
+
+    /** Call with engineLock held. Music on the speaker does not count as music. */
+    private void updateWhileWaiting() {
+        boolean connected = earphonesInUse();
+        boolean changed = connected != earphonesConnected;
+        earphonesConnected = connected;
+        engine.setMusicPlaying(connected && watcher.isPlaying());
+        afterEngineChange();
+        if (changed && engine.state() == DecisionEngine.State.WAITING) {
+            showNotification();
         }
     }
 
@@ -315,8 +375,12 @@ public class ListenService extends Service {
         }
         state = now;
         applyToMusic(now);
-        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(now));
+        showNotification();
         engineLock.notifyAll();
+    }
+
+    private void showNotification() {
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(state));
     }
 
     /** Safe on any thread. The changes happen in order on the main thread. */
@@ -343,15 +407,30 @@ public class ListenService extends Service {
         try (SpeechDetector detector = new SpeechDetector(this, activeConfig.strictVad)) {
             synchronized (engineLock) {
                 engine.setConfig(activeConfig);
-                engine.setMusicPlaying(watcher.isPlaying());
+                engine.setMusicPlaying(earphonesConnected && watcher.isPlaying());
                 engine.start();
                 afterEngineChange();
             }
+            boolean newMusic = true;
             while (isCurrentWorker()) {
-                if (waitForMusic()) {
-                    try (MicSource mic = MicSource.open(this)) {
-                        listenWhileMusicPlays(mic, detector, current);
+                if (!waitForMusic()) {
+                    newMusic = true;
+                    continue;
+                }
+                if (newMusic || devicesChanged) {
+                    newMusic = false;
+                    devicesChanged = false;
+                    micChooser.reset(MicSource.hasEarphoneMic(audioManager), micChoice);
+                }
+                try (MicSource mic = MicSource.open(this, micChooser.mic())) {
+                    listenWhileMusicPlays(mic, detector, current);
+                } catch (IOException error) {
+                    // Plugging and unplugging can break the mic for a moment.
+                    if (++micFailures >= MIC_ATTEMPTS) {
+                        throw error;
                     }
+                    devicesChanged = true;
+                    SystemClock.sleep(MIC_RETRY_MS);
                 }
             }
         } catch (IOException error) {
@@ -367,6 +446,9 @@ public class ListenService extends Service {
             synchronized (engineLock) {
                 engine.stop();
                 state = DecisionEngine.State.OFF;
+                if (!earphonesInUse()) {
+                    mainHandler.post(music::onEarphonesLost);
+                }
                 applyToMusic(DecisionEngine.State.OFF);
             }
             if (current != null) {
@@ -378,8 +460,10 @@ public class ListenService extends Service {
     /** The mic is closed here. Returns true when it should open. */
     private boolean waitForMusic() {
         synchronized (engineLock) {
-            engine.setMusicPlaying(watcher.isPlaying());
-            afterEngineChange();
+            if (engine.state() != DecisionEngine.State.WAITING) {
+                return true;
+            }
+            updateWhileWaiting();
             if (engine.state() != DecisionEngine.State.WAITING) {
                 return true;
             }
@@ -396,10 +480,9 @@ public class ListenService extends Service {
         }
     }
 
-    /** Returns when the music is over or listening is stopped. */
+    /** Returns when the music is over, the mic must change, or listening is stopped. */
     private void listenWhileMusicPlays(MicSource mic, SpeechDetector detector, Listener current)
             throws IOException {
-        AudioManager audioManager = getSystemService(AudioManager.class);
         NoiseTracker noise = new NoiseTracker(activeConfig);
         // Earphone mics hear a little of the song, and that stops during a pause. So a
         // copy follows the quiet, and the original still knows the song afterwards.
@@ -409,6 +492,7 @@ public class ListenService extends Service {
         long previousFrameAt = 0;
         boolean inCall = false;
         boolean playing = true;
+        int lostChecks = 0;
 
         for (int count = 0; isCurrentWorker(); count++) {
             mic.read(samples);
@@ -421,12 +505,31 @@ public class ListenService extends Service {
 
             if (count % CHECK_EVERY_FRAMES == 0) {
                 mic.checkRoute();
+                if (count > 0) {
+                    micFailures = 0;
+                    if (micChooser.mic() == MicChooser.Mic.PHONE && !mic.isPhoneMic()) {
+                        micChooser.phoneMicFailed();
+                        return;
+                    }
+                }
                 int audioMode = audioManager.getMode();
                 inCall = audioMode != AudioManager.MODE_NORMAL
                         && audioMode != AudioManager.MODE_RINGTONE;
             }
-            if (count % CHECK_MUSIC_EVERY_FRAMES == 0) {
+            if (count % CHECK_MUSIC_EVERY_FRAMES == 0 || (devicesChanged && lostChecks == 0)) {
                 playing = watcher.isPlaying();
+                lostChecks = earphonesInUse() ? 0 : lostChecks + 1;
+                if (lostChecks >= LOST_AFTER_CHECKS) {
+                    onEarphonesLost();
+                    return;
+                }
+            }
+            if (lostChecks > 0) {
+                // Decide nothing now, or the music could start on the speaker.
+                continue;
+            }
+            if (devicesChanged) {
+                return;
             }
 
             ModeConfig wanted = config;
@@ -480,6 +583,20 @@ public class ListenService extends Service {
             if (frame.state == DecisionEngine.State.WAITING) {
                 return;
             }
+            if (frame.state == DecisionEngine.State.LISTENING && playing && noise.isReady()
+                    && micChooser.onFrame(noise.backgroundDb(), activeConfig)) {
+                return;
+            }
+        }
+    }
+
+    private void onEarphonesLost() {
+        synchronized (engineLock) {
+            earphonesConnected = false;
+            // Before the state change, which would otherwise start the music again.
+            mainHandler.post(music::onEarphonesLost);
+            engine.onEarphonesLost();
+            afterEngineChange();
         }
     }
 
@@ -533,7 +650,7 @@ public class ListenService extends Service {
             case OFF:
                 return R.string.state_off;
             case WAITING:
-                return R.string.state_waiting;
+                return earphonesConnected ? R.string.state_waiting : R.string.state_no_earphones;
             case DUCKED:
                 return R.string.state_ducked;
             case PAUSED:

@@ -11,7 +11,7 @@ import static org.junit.Assert.assertFalse;
 
 import org.junit.Test;
 
-/** Normal mode: 8 dB margin, trigger needs 12 of 16 frames, pause needs 47 frames. */
+/** Normal mode: 8 dB margin, trigger needs 8 of 16 frames, pause needs 47 frames. */
 public class DecisionEngineTest {
 
     private static final float BACKGROUND = -50;
@@ -50,17 +50,17 @@ public class DecisionEngineTest {
     public void aCoughDoesNotTrigger() {
         listen();
         quiet(20);
-        speech(11);
+        speech(7);
         quiet(100);
         assertEquals(LISTENING, engine.state());
         assertEquals(0, engine.triggerCount());
     }
 
     @Test
-    public void seventyPercentOfTheHoldTimeIsEnough() {
+    public void halfOfTheHoldTimeIsEnoughForAShortWord() {
         listen();
-        quiet(4);
-        speech(11);
+        quiet(20);
+        speech(7);
         assertEquals(LISTENING, engine.state());
         speech(1);
         assertEquals(DUCKED, engine.state());
@@ -249,6 +249,25 @@ public class DecisionEngineTest {
         assertEquals(SUSPENDED, engine.state());
         engine.setSuspended(false);
         assertEquals(LISTENING, engine.state());
+    }
+
+    @Test
+    public void softerSpeechCountsOnceTheSongIsQuieter() {
+        listen();
+        frames(100, true, BACKGROUND + 5, true);
+        assertEquals(LISTENING, engine.state());
+        speech(16);
+        assertEquals(DUCKED, engine.state());
+        frames(47, true, BACKGROUND + 5, true);
+        assertEquals(PAUSED, engine.state());
+    }
+
+    @Test
+    public void losingTheEarphonesNeverBringsTheMusicBack() {
+        pause();
+        engine.onEarphonesLost();
+        quiet(1_000);
+        assertEquals(WAITING, engine.state());
     }
 
     @Test
