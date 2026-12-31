@@ -93,6 +93,7 @@ public class TestActivity extends AppCompatActivity {
 
     private ActivityResultLauncher<String[]> permissionRequest;
     private TextView stateText;
+    private TextView waitingText;
     private TextView problemText;
     private TextView liveText;
     private Button startStopButton;
@@ -117,6 +118,7 @@ public class TestActivity extends AppCompatActivity {
                 });
 
         stateText = findViewById(R.id.stateText);
+        waitingText = findViewById(R.id.waitingText);
         problemText = findViewById(R.id.problemText);
         liveText = findViewById(R.id.liveText);
         startStopButton = findViewById(R.id.startStopButton);
@@ -127,7 +129,7 @@ public class TestActivity extends AppCompatActivity {
         startStopButton.setOnClickListener(view -> startOrStop());
         falseTriggerButton.setOnClickListener(view -> mark(ListenService.MARK_FALSE_TRIGGER));
         missedButton.setOnClickListener(view -> mark(ListenService.MARK_MISSED));
-        resumeButton.setOnClickListener(view -> ListenService.userPlay(this));
+        resumeButton.setOnClickListener(view -> ListenService.resumeMusic(this));
         findViewById(R.id.shareButton).setOnClickListener(view -> chooseLog());
         findViewById(R.id.resetButton).setOnClickListener(
                 view -> useMode(ListenService.config().mode));
@@ -157,13 +159,17 @@ public class TestActivity extends AppCompatActivity {
         boolean running = ListenService.isRunning();
         ListenService.Frame frame = ListenService.latest();
 
+        DecisionEngine.State state = ListenService.state();
+
         if (!running) {
             stateText.setText(R.string.test_stopped);
-        } else if (frame == null) {
+        } else if (state == DecisionEngine.State.OFF) {
             stateText.setText(R.string.test_starting);
         } else {
-            stateText.setText(frame.state.name());
+            stateText.setText(state.name());
         }
+        waitingText.setVisibility(running && state == DecisionEngine.State.WAITING
+                ? View.VISIBLE : View.GONE);
 
         String problem = ListenService.problem();
         problemText.setText(problem);
@@ -186,6 +192,7 @@ public class TestActivity extends AppCompatActivity {
                         + "Difference   %6.1f dB%n"
                         + "Speech       %s%n"
                         + "Near speech  %s%n"
+                        + "Music        %s%n"
                         + "Triggers     %d (paused %d)%n"
                         + "Time         %d:%02d%n"
                         + "Longest gap  %d ms%n"
@@ -193,6 +200,7 @@ public class TestActivity extends AppCompatActivity {
                 frame.levelDb, frame.backgroundDb, frame.levelDb - frame.backgroundDb,
                 frame.vadSpeech ? "YES" : "no",
                 frame.nearSpeech ? "YES" : "no",
+                frame.musicPlaying ? "playing" : "not playing",
                 frame.triggers, frame.pauses,
                 frame.timeMs / 60_000, frame.timeMs / 1_000 % 60,
                 frame.longestGapMs, frame.mic);

@@ -22,6 +22,12 @@ final class DecisionEngine {
 
     private int quietFrames;
     private int ignoreFrames;
+    private int musicOffFrames;
+
+    /** While PAUSED: the music really stopped, so hearing it again is the user. */
+    private boolean pauseWorked;
+    private int userPlayFrames;
+
     private boolean nearSpeech;
     private int triggerCount;
     private int pauseCount;
@@ -37,6 +43,7 @@ final class DecisionEngine {
     }
 
     void start() {
+        suspended = false;
         triggerCount = 0;
         pauseCount = 0;
         enterIdle();
@@ -47,20 +54,19 @@ final class DecisionEngine {
         nearSpeech = false;
     }
 
-    /** Tells the engine that music started or stopped. */
+    /**
+     * Tells the engine whether music is playing now. Music starting ends WAITING at
+     * once. Everything else waits for {@link #onFrame}, so short gaps do no harm.
+     */
     void setMusicPlaying(boolean playing) {
-        if (playing == musicPlaying) {
-            return;
-        }
         musicPlaying = playing;
-        if (state == State.PAUSED) {
-            // Music stopping here is our own pause. Music starting is the user.
-            if (playing) {
-                onUserPlay();
-            }
-        } else if (state != State.OFF && state != State.SUSPENDED) {
+        if (playing && state == State.WAITING) {
             enterIdle();
         }
+    }
+
+    boolean isMusicPlaying() {
+        return musicPlaying;
     }
 
     /** True during a call, or while another app has the mic. */
@@ -69,8 +75,11 @@ final class DecisionEngine {
             return;
         }
         this.suspended = suspended;
-        if (state != State.OFF) {
-            enterIdle();
+        if (suspended && state != State.OFF && state != State.WAITING) {
+            state = State.SUSPENDED;
+            musicOffFrames = 0;
+        } else if (!suspended && state == State.SUSPENDED) {
+            enterListening();
         }
     }
 
@@ -85,7 +94,19 @@ final class DecisionEngine {
     /** Handles one audio frame and returns the state after it. */
     State onFrame(boolean vadSpeech, float levelDb, float backgroundDb, boolean backgroundReady) {
         nearSpeech = false;
-        if (state != State.LISTENING && state != State.DUCKED && state != State.PAUSED) {
+        if (state == State.OFF || state == State.WAITING) {
+            return state;
+        }
+        if (state == State.PAUSED) {
+            if (userPressedPlay()) {
+                onUserPlay();
+                return state;
+            }
+        } else if (musicIsOver()) {
+            state = State.WAITING;
+            return state;
+        }
+        if (state == State.SUSPENDED) {
             return state;
         }
 
@@ -113,6 +134,8 @@ final class DecisionEngine {
                         >= ModeConfig.frames(config.pauseSpeechMs)) {
                     state = State.PAUSED;
                     pauseCount++;
+                    pauseWorked = false;
+                    userPlayFrames = 0;
                 } else if (quietFrames >= ModeConfig.frames(config.duckedQuietMs)) {
                     enterListening();
                 }
@@ -145,6 +168,23 @@ final class DecisionEngine {
         return pauseCount;
     }
 
+    /** Counts this frame. True when the music has been off for long enough. */
+    private boolean musicIsOver() {
+        musicOffFrames = musicPlaying ? 0 : musicOffFrames + 1;
+        return musicOffFrames >= ModeConfig.frames(config.musicStopMs);
+    }
+
+    /** Counts this frame. True when music plays again after our pause stopped it. */
+    private boolean userPressedPlay() {
+        if (!musicPlaying) {
+            pauseWorked = true;
+            userPlayFrames = 0;
+        } else if (pauseWorked) {
+            userPlayFrames++;
+        }
+        return userPlayFrames >= ModeConfig.frames(config.userPlayMs);
+    }
+
     private boolean holdReached() {
         int hold = ModeConfig.frames(config.holdMs);
         int needed = (hold * config.holdPercent + 99) / 100;
@@ -162,18 +202,21 @@ final class DecisionEngine {
     }
 
     private void enterIdle() {
-        if (suspended) {
-            state = State.SUSPENDED;
-        } else if (musicPlaying) {
-            enterListening();
-        } else {
+        if (!musicPlaying) {
             state = State.WAITING;
+        } else if (suspended) {
+            state = State.SUSPENDED;
+            musicOffFrames = 0;
+        } else {
+            enterListening();
         }
     }
 
     private void enterListening() {
         state = State.LISTENING;
         ignoreFrames = 0;
+        // A music app needs a moment to start again after a pause.
+        musicOffFrames = 0;
         clearHistory();
     }
 

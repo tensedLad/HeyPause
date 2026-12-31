@@ -18,6 +18,15 @@
             android:textAppearance="?attr/textAppearanceHeadlineLarge" />
 
         <TextView
+            android:id="@+id/waitingText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/test_waiting"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/problemText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -70,7 +79,7 @@
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/test_resume" />
+            android:text="@string/action_resume" />
 
         <Button
             android:id="@+id/shareButton"

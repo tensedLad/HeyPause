@@ -28,6 +28,9 @@ public class DecisionEngineTest {
         engine.setMusicPlaying(true);
         assertEquals(LISTENING, engine.state());
         engine.setMusicPlaying(false);
+        quiet(156);
+        assertEquals(LISTENING, engine.state());
+        quiet(1);
         assertEquals(WAITING, engine.state());
         engine.stop();
         assertEquals(OFF, engine.state());
@@ -96,7 +99,7 @@ public class DecisionEngineTest {
         assertEquals(PAUSED, engine.state());
         assertEquals(1, engine.pauseCount());
 
-        quiet(156);
+        quiet(312);
         assertEquals(PAUSED, engine.state());
         quiet(1);
         assertEquals(LISTENING, engine.state());
@@ -128,7 +131,7 @@ public class DecisionEngineTest {
     public void talkingKeepsTheMusicPaused() {
         pause();
         for (int i = 0; i < 10; i++) {
-            quiet(150);
+            quiet(300);
             speech(5);
         }
         assertEquals(PAUSED, engine.state());
@@ -139,14 +142,88 @@ public class DecisionEngineTest {
     public void pressingPlayWinsForTenSeconds() {
         pause();
         engine.setMusicPlaying(false);
-        assertEquals(PAUSED, engine.state());
+        quiet(10);
         engine.setMusicPlaying(true);
+        quiet(15);
+        assertEquals(PAUSED, engine.state());
+        quiet(1);
         assertEquals(LISTENING, engine.state());
 
         speech(ModeConfig.frames(10_000));
         assertEquals(LISTENING, engine.state());
         speech(16);
         assertEquals(DUCKED, engine.state());
+    }
+
+    @Test
+    public void musicThatFadesOutSlowlyIsNotTheUser() {
+        pause();
+        speech(60);
+        assertEquals(PAUSED, engine.state());
+    }
+
+    @Test
+    public void aShortSoundWhilePausedIsNotTheUser() {
+        pause();
+        engine.setMusicPlaying(false);
+        quiet(10);
+        for (int i = 0; i < 5; i++) {
+            engine.setMusicPlaying(true);
+            quiet(10);
+            engine.setMusicPlaying(false);
+            quiet(10);
+        }
+        assertEquals(PAUSED, engine.state());
+    }
+
+    @Test
+    public void aLongConversationStaysPausedWithTheMusicOff() {
+        pause();
+        engine.setMusicPlaying(false);
+        speech(2_000);
+        assertEquals(PAUSED, engine.state());
+    }
+
+    @Test
+    public void givesTheMusicAppTimeToStartAgain() {
+        pause();
+        engine.setMusicPlaying(false);
+        quiet(313);
+        assertEquals(LISTENING, engine.state());
+        quiet(100);
+        engine.setMusicPlaying(true);
+        quiet(1_000);
+        assertEquals(LISTENING, engine.state());
+    }
+
+    @Test
+    public void waitsWhenTheMusicAppDoesNotStartAgain() {
+        pause();
+        engine.setMusicPlaying(false);
+        quiet(313 + 157);
+        assertEquals(WAITING, engine.state());
+    }
+
+    @Test
+    public void musicStartingAfterResumeKeepsTheQuietPeriod() {
+        pause();
+        engine.setMusicPlaying(false);
+        quiet(10);
+        engine.onUserPlay();
+        quiet(20);
+        engine.setMusicPlaying(true);
+        speech(200);
+        assertEquals(LISTENING, engine.state());
+    }
+
+    @Test
+    public void aGapBetweenSongsIsIgnored() {
+        listen();
+        engine.setMusicPlaying(false);
+        quiet(60);
+        engine.setMusicPlaying(true);
+        quiet(120);
+        assertEquals(LISTENING, engine.state());
     }
 
     @Test
@@ -166,9 +243,12 @@ public class DecisionEngineTest {
         listen();
         engine.setSuspended(true);
         engine.setMusicPlaying(false);
+        quiet(157);
+        assertEquals(WAITING, engine.state());
+        engine.setMusicPlaying(true);
         assertEquals(SUSPENDED, engine.state());
         engine.setSuspended(false);
-        assertEquals(WAITING, engine.state());
+        assertEquals(LISTENING, engine.state());
     }
 
     @Test

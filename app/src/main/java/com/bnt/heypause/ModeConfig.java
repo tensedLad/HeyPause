@@ -40,11 +40,20 @@ final class ModeConfig {
     /** Quiet time before DUCKED returns to LISTENING. */
     int duckedQuietMs = 3_000;
 
-    /** Quiet time before PAUSED returns to LISTENING. */
-    int pausedQuietMs = 5_000;
+    /**
+     * Quiet time before PAUSED returns to LISTENING. Raised from 5 s after a real
+     * conversation: 8 of 12 returns were cut off again within 5 s, and none at 10 s.
+     */
+    int pausedQuietMs = 10_000;
 
     /** After the user presses play, triggers are ignored for this long. */
     int ignoreAfterPlayMs = 10_000;
+
+    /** Music must be off this long before the mic closes. Covers gaps between songs. */
+    int musicStopMs = 5_000;
+
+    /** While PAUSED, music heard for this long means the user pressed play. */
+    int userPlayMs = 500;
 
     /** How far back the background level looks. */
     int backgroundSeconds = 15;
@@ -82,6 +91,8 @@ final class ModeConfig {
         copy.duckedQuietMs = duckedQuietMs;
         copy.pausedQuietMs = pausedQuietMs;
         copy.ignoreAfterPlayMs = ignoreAfterPlayMs;
+        copy.musicStopMs = musicStopMs;
+        copy.userPlayMs = userPlayMs;
         copy.backgroundSeconds = backgroundSeconds;
         copy.backgroundPercentile = backgroundPercentile;
         copy.warmUpMs = warmUpMs;
@@ -103,6 +114,8 @@ final class ModeConfig {
                 + " ducked_quiet_ms=" + duckedQuietMs
                 + " paused_quiet_ms=" + pausedQuietMs
                 + " ignore_after_play_ms=" + ignoreAfterPlayMs
+                + " music_stop_ms=" + musicStopMs
+                + " user_play_ms=" + userPlayMs
                 + " background_s=" + backgroundSeconds
                 + " background_percentile=" + backgroundPercentile
                 + " warm_up_ms=" + warmUpMs

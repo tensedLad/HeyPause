@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="test_intro">Test build. It listens and shows what it would do, but does not change your music yet. Audio is checked on this phone and never saved or sent.</string>
+    <string name="test_intro">Test build. It listens only while music plays, then makes the music quieter or pauses it when someone talks. Audio is checked on this phone and never saved or sent.</string>
     <string name="test_stopped">STOPPED</string>
     <string name="test_starting">STARTING</string>
     <string name="test_start">Start listening</string>
     <string name="test_stop">Stop listening</string>
-    <string name="test_resume">Pretend I pressed play</string>
+    <string name="test_waiting">The mic is closed. Play some music to start listening.</string>
     <string name="test_mode">Mode</string>
     <string name="test_place">Place</string>
     <string name="test_position">Phone position</string>

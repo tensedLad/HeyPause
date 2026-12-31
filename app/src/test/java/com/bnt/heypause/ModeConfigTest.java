@@ -28,6 +28,8 @@ public class ModeConfigTest {
         original.backgroundSeconds = 9;
         original.backgroundPercentile = 10;
         original.warmUpMs = 11;
+        original.musicStopMs = 12;
+        original.userPlayMs = 13;
 
         ModeConfig copy = original.copy();
         assertEquals(original.describe(), copy.describe());

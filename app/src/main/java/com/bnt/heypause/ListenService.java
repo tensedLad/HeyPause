@@ -25,17 +25,18 @@ import java.io.IOException;
  * Keeps listening in the background, including with the screen off.
  *
  * <p>Audio stays in one small memory buffer that the next frame overwrites. It is
- * never saved or sent. Phase 1 only decides what it would do. It does not touch
- * the music yet.
+ * never saved or sent. The mic is open only while music plays or is paused by HeyPause.
  */
 public class ListenService extends Service {
 
     static final String MARK_FALSE_TRIGGER = "false_trigger";
     static final String MARK_MISSED = "missed_it";
+    private static final String MARK_RESUME = "resume_tapped";
+    private static final String MARK_USER_PLAY = "user_pressed_play";
 
     private static final String ACTION_START = "com.bnt.heypause.START";
     private static final String ACTION_STOP = "com.bnt.heypause.STOP";
-    private static final String ACTION_USER_PLAY = "com.bnt.heypause.USER_PLAY";
+    private static final String ACTION_RESUME = "com.bnt.heypause.RESUME";
     private static final String ACTION_MARK = "com.bnt.heypause.MARK";
     private static final String EXTRA_MARK = "mark";
 
@@ -44,6 +45,10 @@ public class ListenService extends Service {
 
     /** Calls and the mic route are checked about once a second. */
     private static final int CHECK_EVERY_FRAMES = 32;
+    /** Music is checked about four times a second. */
+    private static final int CHECK_MUSIC_EVERY_FRAMES = 8;
+    private static final long WAIT_FOR_MUSIC_MS = 1_000;
+    private static final long RESUME_WAIT_MS = 1_500;
     private static final long STOP_TIMEOUT_MS = 1_000;
 
     /** Everything known about one frame. Numbers only, never audio. */
@@ -55,6 +60,7 @@ public class ListenService extends Service {
         final float backgroundDb;
         final boolean vadSpeech;
         final boolean nearSpeech;
+        final boolean musicPlaying;
         final DecisionEngine.State state;
         final int triggers;
         final int pauses;
@@ -69,6 +75,7 @@ public class ListenService extends Service {
             this.backgroundDb = backgroundDb;
             this.vadSpeech = vadSpeech;
             this.nearSpeech = engine.isNearSpeech();
+            this.musicPlaying = engine.isMusicPlaying();
             this.state = engine.state();
             this.triggers = engine.triggerCount();
             this.pauses = engine.pauseCount();
@@ -90,15 +97,24 @@ public class ListenService extends Service {
     private static volatile Listener listener;
     private static volatile ModeConfig config = ModeConfig.forMode(ModeConfig.Mode.NORMAL);
     private static volatile Frame latest;
+    private static volatile DecisionEngine.State state = DecisionEngine.State.OFF;
     private static volatile boolean running;
     private static volatile String problem = "";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object engineLock = new Object();
     private final DecisionEngine engine = new DecisionEngine(config);
+    private final Runnable pressPlayIfStillQuiet = this::pressPlayIfStillQuiet;
+    private MusicController music;
+    private MusicWatcher watcher;
 
     /** The thread that owns the mic, or null when stopped. */
     private volatile Thread worker;
+
+    // Used only by the mic thread.
+    private ModeConfig activeConfig;
+    private long startedAt;
+    private long longestGapMs;
 
     // ---- Used by the screens ----
 
@@ -111,9 +127,9 @@ public class ListenService extends Service {
     }
 
     /** The user wants the music back. */
-    static void userPlay(Context context) {
+    static void resumeMusic(Context context) {
         if (running) {
-            context.startService(intent(context, ACTION_USER_PLAY));
+            context.startService(intent(context, ACTION_RESUME));
         }
     }
 
@@ -125,6 +141,11 @@ public class ListenService extends Service {
 
     static boolean isRunning() {
         return running;
+    }
+
+    /** OFF while stopped or still starting. */
+    static DecisionEngine.State state() {
+        return state;
     }
 
     /** The newest frame, or null when nothing has been heard yet. */
@@ -153,21 +174,23 @@ public class ListenService extends Service {
     // ---- Service ----
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        music = new MusicController(this, mainHandler, this::onTakenOver);
+        watcher = new MusicWatcher(this, mainHandler, this::onPlaybackChanged);
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_START.equals(action)) {
             startListening();
         } else if (ACTION_STOP.equals(action)) {
             stopListening();
-        } else if (ACTION_USER_PLAY.equals(action)) {
-            synchronized (engineLock) {
-                engine.onUserPlay();
-            }
+        } else if (ACTION_RESUME.equals(action)) {
+            resumeMusic();
         } else if (ACTION_MARK.equals(action)) {
-            Listener current = listener;
-            if (worker != null && current != null) {
-                current.onMark(intent.getStringExtra(EXTRA_MARK));
-            }
+            mark(intent.getStringExtra(EXTRA_MARK));
         }
         if (worker == null) {
             stopSelf();
@@ -190,8 +213,7 @@ public class ListenService extends Service {
     private void startListening() {
         createChannel();
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID,
-                    notification(engine.state()),
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(state),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
         } catch (SecurityException | IllegalStateException error) {
             problem = "Android did not allow the mic service to start: " + error.getMessage();
@@ -203,6 +225,7 @@ public class ListenService extends Service {
         problem = "";
         latest = null;
         running = true;
+        watcher.start();
         Thread thread = new Thread(this::listen, "mic");
         worker = thread;
         thread.start();
@@ -215,6 +238,11 @@ public class ListenService extends Service {
             return;
         }
         worker = null;
+        watcher.stop();
+        mainHandler.removeCallbacks(pressPlayIfStillQuiet);
+        synchronized (engineLock) {
+            engineLock.notifyAll();
+        }
         try {
             // Normally one frame, 32 ms. Waiting keeps the log and mic in order.
             thread.join(STOP_TIMEOUT_MS);
@@ -226,7 +254,74 @@ public class ListenService extends Service {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
     }
 
+    private void mark(String mark) {
+        Listener current = listener;
+        if (worker != null && current != null) {
+            current.onMark(mark);
+        }
+    }
+
+    // ---- Music, on the main thread ----
+
+    /** The user tapped Resume music. */
+    private void resumeMusic() {
+        if (worker == null) {
+            return;
+        }
+        synchronized (engineLock) {
+            engine.onUserPlay();
+            afterEngineChange();
+        }
+        mark(MARK_RESUME);
+        // Some music apps do not start again by themselves after a long pause.
+        mainHandler.removeCallbacks(pressPlayIfStillQuiet);
+        mainHandler.postDelayed(pressPlayIfStillQuiet, RESUME_WAIT_MS);
+    }
+
+    private void pressPlayIfStillQuiet() {
+        if (worker != null && !watcher.isPlaying()) {
+            music.pressPlay();
+        }
+    }
+
+    /** Another app started playing for good, so the user pressed play. */
+    private void onTakenOver() {
+        synchronized (engineLock) {
+            if (worker == null || !music.isHolding()) {
+                return;
+            }
+            engine.onUserPlay();
+            afterEngineChange();
+        }
+        mark(MARK_USER_PLAY);
+    }
+
+    private void onPlaybackChanged() {
+        synchronized (engineLock) {
+            if (worker != null && engine.state() == DecisionEngine.State.WAITING) {
+                engine.setMusicPlaying(watcher.isPlaying());
+                afterEngineChange();
+            }
+        }
+    }
+
+    /** Call with engineLock held, after anything that can change the state. */
+    private void afterEngineChange() {
+        DecisionEngine.State now = engine.state();
+        if (now == state) {
+            return;
+        }
+        state = now;
+        music.apply(now);
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(now));
+        engineLock.notifyAll();
+    }
+
     // ---- Mic thread ----
+
+    private boolean isCurrentWorker() {
+        return worker == Thread.currentThread();
+    }
 
     private void listen() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
@@ -234,10 +329,23 @@ public class ListenService extends Service {
         if (current != null) {
             current.onStarted();
         }
-        ModeConfig first = config;
-        try (SpeechDetector detector = new SpeechDetector(this, first.strictVad);
-                MicSource mic = MicSource.open(this)) {
-            listenLoop(mic, detector, first, current);
+        activeConfig = config;
+        startedAt = SystemClock.elapsedRealtime();
+        longestGapMs = 0;
+        try (SpeechDetector detector = new SpeechDetector(this, activeConfig.strictVad)) {
+            synchronized (engineLock) {
+                engine.setConfig(activeConfig);
+                engine.setMusicPlaying(watcher.isPlaying());
+                engine.start();
+                afterEngineChange();
+            }
+            while (isCurrentWorker()) {
+                if (waitForMusic()) {
+                    try (MicSource mic = MicSource.open(this)) {
+                        listenWhileMusicPlays(mic, detector, current);
+                    }
+                }
+            }
         } catch (IOException error) {
             Thread self = Thread.currentThread();
             mainHandler.post(() -> {
@@ -250,6 +358,8 @@ public class ListenService extends Service {
         } finally {
             synchronized (engineLock) {
                 engine.stop();
+                state = DecisionEngine.State.OFF;
+                music.apply(DecisionEngine.State.OFF);
             }
             if (current != null) {
                 current.onStopped();
@@ -257,28 +367,38 @@ public class ListenService extends Service {
         }
     }
 
-    /** Runs until stopped. */
-    private void listenLoop(MicSource mic, SpeechDetector detector, ModeConfig first,
-            Listener current) throws IOException {
-        AudioManager audioManager = getSystemService(AudioManager.class);
-        ModeConfig active = first;
-        NoiseTracker noise = new NoiseTracker(active);
-        short[] samples = new short[ModeConfig.FRAME_SAMPLES];
-
+    /** The mic is closed here. Returns true when it should open. */
+    private boolean waitForMusic() {
         synchronized (engineLock) {
-            engine.setConfig(active);
-            // Phase 1 listens all the time. Phase 2 will use the real music state.
-            engine.setMusicPlaying(true);
-            engine.start();
+            engine.setMusicPlaying(watcher.isPlaying());
+            afterEngineChange();
+            if (engine.state() != DecisionEngine.State.WAITING) {
+                return true;
+            }
+            problem = "";
+            try {
+                // Woken early when playback changes. The timeout is for phones that do not say.
+                if (isCurrentWorker()) {
+                    engineLock.wait(WAIT_FOR_MUSIC_MS);
+                }
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
         }
+    }
 
-        long startedAt = SystemClock.elapsedRealtime();
+    /** Returns when the music is over or listening is stopped. */
+    private void listenWhileMusicPlays(MicSource mic, SpeechDetector detector, Listener current)
+            throws IOException {
+        AudioManager audioManager = getSystemService(AudioManager.class);
+        NoiseTracker noise = new NoiseTracker(activeConfig);
+        short[] samples = new short[ModeConfig.FRAME_SAMPLES];
         long previousFrameAt = 0;
-        long longestGapMs = 0;
         boolean inCall = false;
-        DecisionEngine.State shownState = null;
+        boolean playing = true;
 
-        for (int count = 0; worker == Thread.currentThread(); count++) {
+        for (int count = 0; isCurrentWorker(); count++) {
             mic.read(samples);
 
             long now = SystemClock.elapsedRealtime();
@@ -293,17 +413,20 @@ public class ListenService extends Service {
                 inCall = audioMode != AudioManager.MODE_NORMAL
                         && audioMode != AudioManager.MODE_RINGTONE;
             }
+            if (count % CHECK_MUSIC_EVERY_FRAMES == 0) {
+                playing = watcher.isPlaying();
+            }
 
             ModeConfig wanted = config;
-            if (wanted != active) {
+            if (wanted != activeConfig) {
                 detector.setStrict(wanted.strictVad);
-                if (wanted.backgroundSeconds != active.backgroundSeconds
-                        || wanted.backgroundPercentile != active.backgroundPercentile) {
+                if (wanted.backgroundSeconds != activeConfig.backgroundSeconds
+                        || wanted.backgroundPercentile != activeConfig.backgroundPercentile) {
                     noise = new NoiseTracker(wanted);
                 }
-                active = wanted;
+                activeConfig = wanted;
                 synchronized (engineLock) {
-                    engine.setConfig(active);
+                    engine.setConfig(wanted);
                 }
             }
 
@@ -317,23 +440,26 @@ public class ListenService extends Service {
             }
 
             Frame frame;
+            boolean refused;
             synchronized (engineLock) {
+                engine.setMusicPlaying(playing);
                 engine.setSuspended(suspended);
                 engine.onFrame(speech, level, noise.backgroundDb(), noise.isReady());
-                frame = new Frame(now - startedAt, active, mic.name(), level,
+                afterEngineChange();
+                refused = music.wasRefused();
+                frame = new Frame(now - startedAt, activeConfig, mic.name(), level,
                         noise.backgroundDb(), speech, engine, longestGapMs);
             }
 
             problem = inCall ? "On hold: a call is active"
-                    : silenced ? "On hold: another app is using the mic" : "";
+                    : silenced ? "On hold: another app is using the mic"
+                    : refused ? "Android did not let HeyPause change the music" : "";
             latest = frame;
             if (current != null) {
                 current.onFrame(frame);
             }
-            if (frame.state != shownState) {
-                shownState = frame.state;
-                getSystemService(NotificationManager.class)
-                        .notify(NOTIFICATION_ID, notification(shownState));
+            if (frame.state == DecisionEngine.State.WAITING) {
+                return;
             }
         }
     }
@@ -361,7 +487,8 @@ public class ListenService extends Service {
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .setShowWhen(false)
-                .addAction(0, getString(R.string.action_stop), pending(1, ACTION_STOP, null));
+                .addAction(0, getString(R.string.action_stop), pending(1, ACTION_STOP, null))
+                .addAction(0, getString(R.string.action_resume), pending(2, ACTION_RESUME, null));
 
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (open != null) {
@@ -369,15 +496,15 @@ public class ListenService extends Service {
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
 
-        // Android shows three buttons at most, so test builds swap in the marks.
+        // Android shows three buttons at most, so test builds add the mark that fits now.
         if (BuildConfig.DEBUG) {
-            builder.addAction(0, getString(R.string.action_false_trigger),
-                    pending(2, ACTION_MARK, MARK_FALSE_TRIGGER));
-            builder.addAction(0, getString(R.string.action_missed),
-                    pending(3, ACTION_MARK, MARK_MISSED));
-        } else {
-            builder.addAction(0, getString(R.string.action_resume),
-                    pending(4, ACTION_USER_PLAY, null));
+            if (state == DecisionEngine.State.DUCKED || state == DecisionEngine.State.PAUSED) {
+                builder.addAction(0, getString(R.string.action_false_trigger),
+                        pending(3, ACTION_MARK, MARK_FALSE_TRIGGER));
+            } else {
+                builder.addAction(0, getString(R.string.action_missed),
+                        pending(4, ACTION_MARK, MARK_MISSED));
+            }
         }
         return builder.build();
     }
