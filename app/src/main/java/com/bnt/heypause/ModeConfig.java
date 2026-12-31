@@ -55,6 +55,15 @@ final class ModeConfig {
     /** While PAUSED, music heard for this long means the user pressed play. */
     int userPlayMs = 500;
 
+    /** DUCKED volume, as a share of the normal volume steps. Half sounds like a third. */
+    int quieterPercent = 50;
+
+    /** Time to get quieter, and again to fade out before a pause. */
+    int fadeDownMs = 1_000;
+
+    /** Time to rise from almost silent to the normal volume. */
+    int fadeUpMs = 3_000;
+
     /** How far back the background level looks. */
     int backgroundSeconds = 15;
 
@@ -93,6 +102,9 @@ final class ModeConfig {
         copy.ignoreAfterPlayMs = ignoreAfterPlayMs;
         copy.musicStopMs = musicStopMs;
         copy.userPlayMs = userPlayMs;
+        copy.quieterPercent = quieterPercent;
+        copy.fadeDownMs = fadeDownMs;
+        copy.fadeUpMs = fadeUpMs;
         copy.backgroundSeconds = backgroundSeconds;
         copy.backgroundPercentile = backgroundPercentile;
         copy.warmUpMs = warmUpMs;
@@ -116,6 +128,9 @@ final class ModeConfig {
                 + " ignore_after_play_ms=" + ignoreAfterPlayMs
                 + " music_stop_ms=" + musicStopMs
                 + " user_play_ms=" + userPlayMs
+                + " quieter_percent=" + quieterPercent
+                + " fade_down_ms=" + fadeDownMs
+                + " fade_up_ms=" + fadeUpMs
                 + " background_s=" + backgroundSeconds
                 + " background_percentile=" + backgroundPercentile
                 + " warm_up_ms=" + warmUpMs

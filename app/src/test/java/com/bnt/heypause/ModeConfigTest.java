@@ -30,6 +30,9 @@ public class ModeConfigTest {
         original.warmUpMs = 11;
         original.musicStopMs = 12;
         original.userPlayMs = 13;
+        original.quieterPercent = 14;
+        original.fadeDownMs = 15;
+        original.fadeUpMs = 16;
 
         ModeConfig copy = original.copy();
         assertEquals(original.describe(), copy.describe());

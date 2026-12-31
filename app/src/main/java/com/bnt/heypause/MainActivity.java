@@ -26,6 +26,7 @@ public class MainActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        MusicController.get(this).recover();
 
         statusText = findViewById(R.id.statusText);
         TextView versionText = findViewById(R.id.versionText);

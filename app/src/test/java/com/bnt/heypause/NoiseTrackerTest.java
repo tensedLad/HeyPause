@@ -54,6 +54,18 @@ public class NoiseTrackerTest {
         assertEquals(-50f, tracker.backgroundDb(), 0.01f);
     }
 
+    @Test
+    public void aCopyDoesNotChangeTheOriginal() {
+        add(-45, 100);
+        NoiseTracker copy = new NoiseTracker(tracker);
+        assertTrue(copy.isReady());
+        for (int i = 0; i < 500; i++) {
+            copy.add(-57);
+        }
+        assertEquals(-57f, copy.backgroundDb(), 0.01f);
+        assertEquals(-45f, tracker.backgroundDb(), 0.01f);
+    }
+
     private void add(float level, int times) {
         for (int i = 0; i < times; i++) {
             tracker.add(level);

@@ -25,6 +25,17 @@ final class NoiseTracker {
         warmUpFrames = Math.min(size, ModeConfig.frames(config.warmUpMs));
     }
 
+    /** A copy that can be fed without changing this one. */
+    NoiseTracker(NoiseTracker other) {
+        levels = other.levels.clone();
+        sorted = other.sorted.clone();
+        percentile = other.percentile;
+        warmUpFrames = other.warmUpFrames;
+        next = other.next;
+        count = other.count;
+        background = other.background;
+    }
+
     /** Loudness of one frame in dBFS. 0 is the loudest possible. */
     static float levelDb(short[] frame) {
         double sum = 0;

@@ -81,6 +81,12 @@ public class TestActivity extends AppCompatActivity {
                     c -> c.pausedQuietMs, (c, v) -> c.pausedQuietMs = v),
             new Slider("Ignore speech after pressing play", "ms", 0, 30_000, 1_000,
                     c -> c.ignoreAfterPlayMs, (c, v) -> c.ignoreAfterPlayMs = v),
+            new Slider("Quieter volume", "% of normal", 10, 90, 10,
+                    c -> c.quieterPercent, (c, v) -> c.quieterPercent = v),
+            new Slider("Fade down", "ms", 0, 5_000, 250,
+                    c -> c.fadeDownMs, (c, v) -> c.fadeDownMs = v),
+            new Slider("Fade up", "ms", 0, 10_000, 500,
+                    c -> c.fadeUpMs, (c, v) -> c.fadeUpMs = v),
             new Slider("Background looks back", "s", 5, 60, 5,
                     c -> c.backgroundSeconds, (c, v) -> c.backgroundSeconds = v),
             new Slider("Background percentile", "%", 5, 50, 5,
@@ -106,6 +112,7 @@ public class TestActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_test);
+        MusicController.get(this).recover();
 
         permissionRequest = registerForActivityResult(
                 new ActivityResultContracts.RequestMultiplePermissions(), results -> {

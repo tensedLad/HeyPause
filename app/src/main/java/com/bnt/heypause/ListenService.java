@@ -176,7 +176,8 @@ public class ListenService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        music = new MusicController(this, mainHandler, this::onTakenOver);
+        music = MusicController.get(this);
+        music.setOnTakenOver(this::onTakenOver);
         watcher = new MusicWatcher(this, mainHandler, this::onPlaybackChanged);
     }
 
@@ -202,6 +203,7 @@ public class ListenService extends Service {
     @Override
     public void onDestroy() {
         stopListening();
+        music.setOnTakenOver(null);
         super.onDestroy();
     }
 
@@ -287,7 +289,7 @@ public class ListenService extends Service {
     /** Another app started playing for good, so the user pressed play. */
     private void onTakenOver() {
         synchronized (engineLock) {
-            if (worker == null || !music.isHolding()) {
+            if (worker == null || engine.state() != DecisionEngine.State.PAUSED) {
                 return;
             }
             engine.onUserPlay();
@@ -312,9 +314,15 @@ public class ListenService extends Service {
             return;
         }
         state = now;
-        music.apply(now);
+        applyToMusic(now);
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(now));
         engineLock.notifyAll();
+    }
+
+    /** Safe on any thread. The changes happen in order on the main thread. */
+    private void applyToMusic(DecisionEngine.State newState) {
+        ModeConfig current = config;
+        mainHandler.post(() -> music.apply(newState, current));
     }
 
     // ---- Mic thread ----
@@ -359,7 +367,7 @@ public class ListenService extends Service {
             synchronized (engineLock) {
                 engine.stop();
                 state = DecisionEngine.State.OFF;
-                music.apply(DecisionEngine.State.OFF);
+                applyToMusic(DecisionEngine.State.OFF);
             }
             if (current != null) {
                 current.onStopped();
@@ -393,6 +401,10 @@ public class ListenService extends Service {
             throws IOException {
         AudioManager audioManager = getSystemService(AudioManager.class);
         NoiseTracker noise = new NoiseTracker(activeConfig);
+        // Earphone mics hear a little of the song, and that stops during a pause. So a
+        // copy follows the quiet, and the original still knows the song afterwards.
+        // Otherwise the singer would sound like a person when the music returns.
+        NoiseTracker pausedNoise = null;
         short[] samples = new short[ModeConfig.FRAME_SAMPLES];
         long previousFrameAt = 0;
         boolean inCall = false;
@@ -423,6 +435,7 @@ public class ListenService extends Service {
                 if (wanted.backgroundSeconds != activeConfig.backgroundSeconds
                         || wanted.backgroundPercentile != activeConfig.backgroundPercentile) {
                     noise = new NoiseTracker(wanted);
+                    pausedNoise = null;
                 }
                 activeConfig = wanted;
                 synchronized (engineLock) {
@@ -434,8 +447,9 @@ public class ListenService extends Service {
             boolean suspended = inCall || silenced;
             float level = NoiseTracker.levelDb(samples);
             boolean speech = false;
+            NoiseTracker background = pausedNoise != null ? pausedNoise : noise;
             if (!suspended) {
-                noise.add(level);
+                background.add(level);
                 speech = detector.isSpeech(samples);
             }
 
@@ -444,11 +458,16 @@ public class ListenService extends Service {
             synchronized (engineLock) {
                 engine.setMusicPlaying(playing);
                 engine.setSuspended(suspended);
-                engine.onFrame(speech, level, noise.backgroundDb(), noise.isReady());
+                engine.onFrame(speech, level, background.backgroundDb(), background.isReady());
                 afterEngineChange();
                 refused = music.wasRefused();
                 frame = new Frame(now - startedAt, activeConfig, mic.name(), level,
-                        noise.backgroundDb(), speech, engine, longestGapMs);
+                        background.backgroundDb(), speech, engine, longestGapMs);
+            }
+            if (frame.state != DecisionEngine.State.PAUSED) {
+                pausedNoise = null;
+            } else if (pausedNoise == null) {
+                pausedNoise = new NoiseTracker(noise);
             }
 
             problem = inCall ? "On hold: a call is active"
